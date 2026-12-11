@@ -8,6 +8,7 @@ import re
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
+import click
 from flask import Flask, abort, request, session
 from flask_cors import CORS
 from flask_sqlalchemy import SQLAlchemy
@@ -32,6 +33,7 @@ def create_app():
     if environment == 'production' and (not secret_key or secret_key.startswith('generar-')):
         raise RuntimeError('SECRET_KEY debe configurarse con un valor seguro y persistente en produccion.')
     app.config['APP_ENV'] = environment
+    app.config['WEB_INITIAL_SETUP'] = os.getenv('WEB_INITIAL_SETUP', '1') == '1'
     app.config['SECRET_KEY'] = secret_key or secrets.token_urlsafe(48)
     app.config['SQLALCHEMY_DATABASE_URI'] = os.getenv('DATABASE_URL', 'sqlite:///facturacion.db')
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
@@ -53,10 +55,25 @@ def create_app():
     
     db.init_app(app)
     
-    from app.routes import main_bp
+    from app.routes import crear_administrador_inicial, main_bp, usuarios_registrados
     app.register_blueprint(main_bp)
     from app.administracion import administracion_bp
     app.register_blueprint(administracion_bp)
+
+    @app.cli.command('crear-admin-inicial')
+    def crear_admin_inicial():
+        """Crea el primer administrador desde la consola del servidor."""
+        if usuarios_registrados():
+            raise click.ClickException('La base ya tiene usuarios. Usá una cuenta administrativa existente.')
+        data = {
+            'nombre': click.prompt('Nombre'),
+            'email': click.prompt('Correo'),
+            'password': click.prompt('Contraseña', hide_input=True, confirmation_prompt=True),
+        }
+        _, errores = crear_administrador_inicial(data)
+        if errores:
+            raise click.ClickException('\n'.join(errores))
+        click.echo('Administrador inicial creado.')
 
     @app.before_request
     def enforce_browser_request_boundaries():
@@ -575,12 +592,26 @@ def ensure_schema():
         WHERE variable_objetivo IS NULL
     """))
     db.session.execute(text("""
-        INSERT INTO asignaciones_comerciales (cliente, gerente, jefe_site, campania, subcampania, tipo_negocio, activa, creado_en)
-        SELECT DISTINCT cliente, COALESCE(gerente, 'Sin asignar'), COALESCE(jefe_site, 'Sin asignar'), campania, subcampania, tipo_negocio, 1, CURRENT_TIMESTAMP
-        FROM facturacion_anio
-        WHERE cliente IS NOT NULL
-          AND campania IS NOT NULL
-          AND subcampania IS NOT NULL
+        INSERT INTO campanias (cliente, nombre, activa, creado_en)
+        SELECT DISTINCT f.cliente, f.campania, TRUE, CURRENT_TIMESTAMP
+        FROM facturacion_anio f
+        WHERE f.cliente IS NOT NULL AND f.campania IS NOT NULL AND f.subcampania IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM asignaciones_comerciales)
+          AND NOT EXISTS (
+              SELECT 1 FROM campanias c WHERE c.cliente = f.cliente AND c.nombre = f.campania
+          )
+    """))
+    db.session.execute(text("""
+        INSERT INTO asignaciones_comerciales (
+            campania_id, cliente, gerente, jefe_site, campania, subcampania, tipo_negocio,
+            es_next_gen, activa, creado_en
+        )
+        SELECT DISTINCT c.id, f.cliente, COALESCE(f.gerente, 'Sin asignar'),
+            COALESCE(f.jefe_site, 'Sin asignar'), f.campania, f.subcampania, f.tipo_negocio,
+            COALESCE(f.es_next_gen, FALSE), TRUE, CURRENT_TIMESTAMP
+        FROM facturacion_anio f
+        JOIN campanias c ON c.cliente = f.cliente AND c.nombre = f.campania
+        WHERE f.subcampania IS NOT NULL
           AND NOT EXISTS (SELECT 1 FROM asignaciones_comerciales)
     """))
     db.session.commit()

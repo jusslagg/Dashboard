@@ -6,6 +6,7 @@ import hashlib
 import json
 import math
 from pathlib import Path
+import re
 import sys
 
 from openpyxl import load_workbook
@@ -13,12 +14,21 @@ from openpyxl import load_workbook
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app import create_app, db
 from app.models import Facturacion2026, HistorialCambio, normalizar_gerente, normalizar_jefe_site
-from app.routes import jefe_personal_por_servicio, normalizar_header, normalizar_tipo_vh, segmento_personal_por_servicio
+from app.routes import jefe_personal_por_servicio, normalizar_header, normalizar_tipo_vh, parse_numero, segmento_personal_por_servicio
 
 
 def numero(valor):
     if valor is None or (isinstance(valor, str) and valor.strip() in ('', '-')):
         return 0.0
+    if isinstance(valor, str):
+        texto_numero = valor.strip()
+        try:
+            if re.fullmatch(r'[+-]?\d{1,3}(?:,\d{3}){2,}', texto_numero):
+                valor = float(texto_numero.replace(',', ''))
+            else:
+                valor = parse_numero(texto_numero)
+        except ValueError as exc:
+            raise ValueError(f'Valor no numérico: {valor!r}') from exc
     if isinstance(valor, bool) or not isinstance(valor, (int, float)) or not math.isfinite(valor):
         raise ValueError(f'Valor no numérico: {valor!r}')
     return float(valor)
@@ -101,7 +111,10 @@ def main():
             registros.append(registro)
     app = create_app()
     with app.app_context():
-        anteriores = Facturacion2026.query.filter(Facturacion2026.mes.like(f'{args.year}-%')).all()
+        meses = {item.mes for item in registros}
+        if not meses:
+            raise ValueError(f'El libro no trae registros válidos para {args.year}')
+        anteriores = Facturacion2026.query.filter(Facturacion2026.mes.in_(meses)).all()
         # El respaldo y el historial conservan las justificaciones anteriores;
         # no se adjudican a una fila nueva sin correspondencia inequívoca.
         archivo_anterior = [{'registro': item.to_dict(),

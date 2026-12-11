@@ -416,6 +416,19 @@ def sincronizar_variables(workbook):
             if clave_mes.startswith(str(YEAR)) and row[index] not in (None, ""):
                 valor = numero(row[index]); valor = valor * 100 if abs(valor) <= 1 else valor
                 deseados[(cliente, campania, clave_mes)] = (site, valor)
+    # Si el libro publica cero con la estimación vacía, un porcentaje del año
+    # anterior para ese mes no debe reaparecer por la herencia de la app.
+    heredadas = {
+        (normalizar_header(r.cliente), normalizar_header(r.campania), r.mes[-2:])
+        for r in VariableCampania.query.filter(VariableCampania.year < YEAR).all()
+        if r.porcentaje
+    }
+    for cliente, site, campania, row, columnas in datos_tabla_mensual(workbook['Variable']):
+        for index, clave_mes in columnas:
+            clave = (cliente, campania, clave_mes)
+            anterior = (normalizar_header(cliente), normalizar_header(campania), clave_mes[-2:])
+            if clave_mes.startswith(str(YEAR)) and row[index] == 0 and anterior in heredadas:
+                deseados.setdefault(clave, (site, 0))
     existentes = {(r.cliente, r.campania, r.mes): r for r in VariableCampania.query.filter_by(year=YEAR).all()}
     claves = sorted(set(existentes) | set(deseados)); antes, despues = [], []
     for clave in claves:
@@ -504,9 +517,10 @@ def sincronizar_next_gen(workbook):
     for row in resumen.iter_rows(min_row=5, values_only=True):
         if normalizar_header(row[3]) != "next gen" or not row[4]:
             continue
+        _, campania_resumen = identidad_canonica(row[4], row[4])
         for indice_mes, clave_mes in enumerate((f"{YEAR}-{m:02d}" for m in range(1, 13)), start=6):
             if indice_mes < len(row) and isinstance(row[indice_mes], (int, float)):
-                importes_resumen[(normalizar_header(row[4]), clave_mes)] += numero(row[indice_mes])
+                importes_resumen[(normalizar_header(campania_resumen), clave_mes)] += numero(row[indice_mes])
     cantidades_por_campania = defaultdict(float)
     for (cliente, campania, _producto, clave_mes), cantidad in productos.items():
         cantidades_por_campania[(normalizar_header(campania or cliente), clave_mes)] += cantidad

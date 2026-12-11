@@ -14,8 +14,6 @@
     <div class="flex flex-col gap-2 sm:flex-row sm:items-center">
         <select id="yearFiltro" onchange="cargarVariable()" class="h-10 rounded-md border border-gray-300 bg-white px-3 text-sm shadow-sm focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-100">
             {% for year in anios_disponibles %}<option value="{{ year }}"{% if year == anio_actual %} selected{% endif %}>{{ year }}</option>{% endfor %}
-            <option value="2027">2027</option>
-            <option value="2028">2028</option>
         </select>
         <button type="button" onclick="cargarVariable()" class="inline-flex h-10 items-center justify-center gap-2 rounded-md bg-slate-900 px-4 text-sm font-semibold text-white shadow-sm hover:bg-slate-800">
             <i class="fas fa-rotate-right text-xs"></i>

@@ -498,6 +498,10 @@ def usuarios_registrados():
     return Usuario.query.count() > 0
 
 
+def requiere_configuracion_web():
+    return current_app.config['WEB_INITIAL_SETUP'] and not usuarios_registrados()
+
+
 def asegurar_administrador_inicial():
     """Promueve el primer usuario existente a administrador si aun no hay admin."""
     if not usuarios_registrados():
@@ -3774,7 +3778,7 @@ def login():
         return redirect(url_for('main.index'))
     email_bloqueado = session.get('login_bloqueado_email', '')
     segundos = segundos_bloqueo_login(email_bloqueado) if email_bloqueado else 0
-    return render_template('login.html', requiere_setup=not usuarios_registrados(),
+    return render_template('login.html', requiere_setup=requiere_configuracion_web(),
                            bloqueo_login={'email': email_bloqueado, 'retry_after': segundos})
 
 
@@ -4077,7 +4081,7 @@ def api_auth_me():
     return jsonify({
         'success': True,
         'usuario': usuario_actual_dict(),
-        'requiere_setup': not usuarios_registrados(),
+        'requiere_setup': requiere_configuracion_web(),
         'csrf_token': get_csrf_token(),
     })
 
@@ -4115,18 +4119,11 @@ def api_auth_logout():
     return jsonify({'success': True})
 
 
-@main_bp.route('/api/usuarios/setup', methods=['POST'])
-def api_usuarios_setup():
-    """Crea el primer administrador cuando la base aun no tiene usuarios."""
-    if usuarios_registrados():
-        return jsonify({'success': False, 'errores': ['La configuracion inicial ya fue realizada']}), 403
-
-    data = request.get_json() or {}
-    data['rol'] = 'Admin'
-    data['puesto'] = 'Administrador'
+def crear_administrador_inicial(data):
+    data = {**data, 'rol': 'Admin', 'puesto': 'Administrador'}
     errores = validar_usuario_payload(data, require_password=True)
     if errores:
-        return jsonify({'success': False, 'errores': errores}), 400
+        return None, errores
 
     usuario = Usuario(
         nombre=data['nombre'].strip(),
@@ -4138,6 +4135,18 @@ def api_usuarios_setup():
     usuario.set_password(data['password'])
     db.session.add(usuario)
     db.session.commit()
+    return usuario, []
+
+
+@main_bp.route('/api/usuarios/setup', methods=['POST'])
+def api_usuarios_setup():
+    """Crea el primer administrador cuando la base aun no tiene usuarios."""
+    if not requiere_configuracion_web():
+        return jsonify({'success': False, 'errores': ['La configuración inicial desde la web no está disponible']}), 403
+
+    usuario, errores = crear_administrador_inicial(request.get_json() or {})
+    if errores:
+        return jsonify({'success': False, 'errores': errores}), 400
     session.clear()
     session.permanent = True
     session['usuario_id'] = usuario.id
@@ -12855,6 +12864,7 @@ def filas_plp_desde_libro_operativo(contenido, year):
 
     auxiliares = []
     horas_auxiliares_por_tipo = defaultdict(float)
+    formas_por_tipo = defaultdict(set)
     for fila in libro['Desglose HORAS PERSONAL'].iter_rows(min_row=2, values_only=True):
         tipo = por_tipo.get(normalizar_header(fila[0] if len(fila) > 0 else ''))
         fecha = fila[1] if len(fila) > 1 else None
@@ -12865,13 +12875,21 @@ def filas_plp_desde_libro_operativo(contenido, year):
         except (TypeError, ValueError):
             horas_numericas = None
         if (
-            getattr(fecha, 'year', None) != year or not tipo or not campania
+            getattr(fecha, 'year', None) != year or not tipo
             or horas_numericas in (None, 0)
         ):
             continue
         mes = fecha.strftime('%Y-%m')
+        formas_por_tipo[(tipo, mes)].add('campaña' if campania else 'negocio')
+        if not campania:
+            campania = f'{tipo} (total negocio)'
         auxiliares.append((tipo, mes, campania, horas_numericas))
         horas_auxiliares_por_tipo[(tipo, mes)] += horas_numericas
+
+    libro.close()
+    mixtas = [f'{tipo} en {mes}' for (tipo, mes), formas in formas_por_tipo.items() if len(formas) > 1]
+    if mixtas:
+        raise ValueError(f'El desglose PLP mezcla totales por negocio y campañas para {", ".join(mixtas)}')
 
     cumplimientos = {
         clave: horas_proyectadas_por_tipo.get(clave, horas) / horas * 100 if horas else 100
@@ -12882,7 +12900,6 @@ def filas_plp_desde_libro_operativo(contenido, year):
         [tipo, mes, campania, horas, 'L a V', 6, cumplimientos.get((tipo, mes), 100)]
         for tipo, mes, campania, horas in auxiliares
     ])
-    libro.close()
     return filas
 
 
@@ -12909,6 +12926,8 @@ def api_importar_proyecciones_plp():
             filas = filas_desde_csv(decodificar_texto_importacion(contenido))
         else:
             return jsonify({'success': False, 'errores': ['Use un archivo .xlsx o .csv']}), 400
+    except ValueError as exc:
+        return jsonify({'success': False, 'errores': [str(exc)]}), 400
     except Exception:
         return jsonify({'success': False, 'errores': ['No se pudo leer el archivo PLP']}), 400
     if len(filas) < 2:
@@ -12949,7 +12968,7 @@ def api_importar_proyecciones_plp():
         try:
             cumplimiento = parse_numero(celda(indice_cumplimiento)) if indice_cumplimiento is not None and celda(indice_cumplimiento) not in (None, '') else 100
             # Excel almacena una celda con formato 98% como 0.98.
-            if indice_cumplimiento is not None and 0 < cumplimiento <= 1:
+            if not libro_operativo and indice_cumplimiento is not None and 0 < cumplimiento <= 1:
                 cumplimiento *= 100
         except ValueError:
             cumplimiento = -1

@@ -1,6 +1,7 @@
 """Verifica que el libro operativo preserve decimales y reemplace meses PLP."""
 from inspect import unwrap
 from io import BytesIO
+from datetime import datetime
 from pathlib import Path
 import sys
 import unittest
@@ -85,6 +86,33 @@ class ImportacionLibroPLPTest(unittest.TestCase):
         self.assertEqual(octubre[0].porcentaje_cumplimiento, 98)
         self.assertEqual(ProyeccionMatriz.query.filter_by(mes='2026-11', campania='OTRO MES').count(), 1)
         self.assertEqual(respuesta.json['eliminadas'], 1)
+
+    def test_importa_total_por_negocio_sin_campania(self):
+        libro = Workbook()
+        matriz = libro.active
+        matriz.title = 'Matriz'
+        matriz.append([None] * 12)
+        matriz.append([None] * 12)
+        fila = [None] * 12
+        fecha = datetime(2027, 1, 1)
+        fila[3], fila[5], fila[11] = 'Personal SMB', fecha, 96.5
+        matriz.append(fila)
+        auxiliar = libro.create_sheet('Desglose HORAS PERSONAL')
+        auxiliar.append(['Clasificación', 'Mes', 'Campaña', 'Horas'])
+        auxiliar.append(['Personal SMB', fecha, None, 100.5])
+        archivo = BytesIO()
+        libro.save(archivo)
+        archivo.seek(0)
+        respuesta = self.app.test_client().post(
+            '/api/proyecciones-plp/importar',
+            data={'year': '2027', 'archivo': (archivo, 'proyeccion.xlsx')},
+            content_type='multipart/form-data',
+        )
+        self.assertEqual(respuesta.status_code, 200, respuesta.get_data(as_text=True))
+        grupo = ProyeccionMatriz.query.filter_by(year=2027, tipo_plp='Personal SMB').one()
+        self.assertEqual(grupo.campania, 'Personal SMB (total negocio)')
+        self.assertEqual(grupo.horas_requeridas, 100.5)
+        self.assertAlmostEqual(grupo.horas_proyectadas, 96.5)
 
 
 if __name__ == '__main__':

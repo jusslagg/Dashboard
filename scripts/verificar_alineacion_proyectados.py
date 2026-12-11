@@ -20,6 +20,7 @@ from app.routes import (  # noqa: E402
     construir_resumen_proyeccion_data,
     normalizar_header,
     normalizar_nombre_variable,
+    SERVICIOS_PERSONAL,
 )
 
 
@@ -103,14 +104,17 @@ def datos_personal_app(year: int):
 
 def datos_personal_excel(workbook, year: int):
     salida = defaultdict(float)
+    servicios = {normalizar_header(servicio): servicio for servicio in SERVICIOS_PERSONAL}
     for tipo, fecha, campania, horas, *_ in workbook["Desglose HORAS PERSONAL"].iter_rows(
         min_row=2, values_only=True
     ):
-        if getattr(fecha, "year", None) != year or not tipo or not campania:
+        servicio = servicios.get(normalizar_header(tipo))
+        if getattr(fecha, "year", None) != year or not servicio:
             continue
         if not isinstance(horas, (int, float)):
             continue
-        clave = (normalizar_header(tipo), _clave_nombre(str(campania)), fecha.strftime("%Y-%m"))
+        descripcion = str(campania or '').strip() or f'{servicio} (total negocio)'
+        clave = (normalizar_header(tipo), _clave_nombre(descripcion), fecha.strftime("%Y-%m"))
         salida[clave] += float(horas)
     return salida
 

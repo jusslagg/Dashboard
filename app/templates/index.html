@@ -1,13 +1,13 @@
 {% extends "layout.html" %}
 
-{% block title %}Dashboard - Facturacion{% endblock %}
+{% block title %}Dashboard - Facturación{% endblock %}
 
 {% block content %}
 <link rel="stylesheet" href="{{ url_for('static', filename='workspace.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='dashboard-alertas.css') }}">
 <div class="mb-6 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
     <div>
-        <h1 class="text-3xl font-bold text-gray-800">Dashboard de Facturacion</h1>
+        <h1 class="text-3xl font-bold text-gray-800">Dashboard de Facturación</h1>
         <p class="text-gray-600 mt-2">Vista ejecutiva por mes, cliente, gerente, jefe de site, campaña, sub campaña y tipo de negocio</p>
     </div>
     <button onclick="exportarExcel()" class="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded text-sm font-medium">
@@ -20,7 +20,7 @@
     <button id="btnActualizar" type="button" onclick="actualizarVista()" class="workspace-button"><i class="fas fa-rotate" aria-hidden="true"></i>Actualizar datos</button>
 </div>
 <!-- Filtros -->
-<div class="app-filter-panel mb-6" data-filter-scope>
+<div class="app-filter-panel dashboard-filtros mb-6" data-filter-scope>
     <div class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-9 gap-4 items-end">
         <div>
             <label class="block text-sm font-medium text-gray-700 mb-1">Año</label>
@@ -152,7 +152,7 @@
     <div class="bg-white rounded-lg shadow p-6 border-l-4 border-green-500">
         <div class="flex items-center justify-between">
             <div>
-                <p class="text-sm text-gray-500">Total Teorico</p>
+                <p class="text-sm text-gray-500">Total teórico</p>
                 <p class="text-2xl font-bold text-gray-800" id="kpiTotalTeorico">$0</p>
             </div>
             <div class="bg-green-100 p-3 rounded-full">
@@ -164,7 +164,7 @@
     <div class="bg-white rounded-lg shadow p-6 border-l-4 border-orange-500">
         <div class="flex items-center justify-between">
             <div>
-                <p class="text-sm text-gray-500">Desvio</p>
+                <p class="text-sm text-gray-500">Desvío</p>
                 <p class="text-2xl font-bold text-gray-800" id="kpiDesvio">$0</p>
                 <details class="da-criterion-note">
                     <summary>Desvío comparable · ver criterio</summary>
@@ -231,13 +231,13 @@
 
 <div class="grid grid-cols-1 xl:grid-cols-2 gap-6 mb-8">
     <div class="bg-white rounded-lg shadow p-6">
-        <h2 class="text-xl font-bold text-gray-800 mb-4">Evolucion Mensual</h2>
+        <h2 class="text-xl font-bold text-gray-800 mb-4">Evolución mensual</h2>
         <div class="h-80">
             <canvas id="graficoEvolucion"></canvas>
         </div>
     </div>
     <div class="bg-white rounded-lg shadow p-6">
-        <h2 class="text-xl font-bold text-gray-800 mb-4">Facturacion por Cliente</h2>
+        <h2 class="text-xl font-bold text-gray-800 mb-4">Facturación por cliente</h2>
         <div class="h-80 overflow-x-auto">
             <div id="contenedorGraficoClientes" class="h-full min-w-full">
                 <canvas id="graficoClientes"></canvas>
@@ -249,7 +249,7 @@
 
 <!-- Agrupacion por Cliente -->
 <div class="bg-white rounded-lg shadow p-6 mb-8">
-    <h2 class="text-xl font-bold text-gray-800 mb-4">Agrupacion por Cliente</h2>
+    <h2 class="text-xl font-bold text-gray-800 mb-4">Agrupación por cliente</h2>
     <div class="overflow-x-auto">
         <table class="w-full min-w-[920px] text-sm">
             <thead class="bg-gray-50">
@@ -261,8 +261,8 @@
                     <th class="px-4 py-3 text-right font-semibold text-gray-600">Horas Obj.</th>
                     <th class="px-4 py-3 text-right font-semibold text-gray-600">Horas Fact.</th>
                     <th class="px-4 py-3 text-right font-semibold text-gray-600">Total Facturado</th>
-                    <th class="px-4 py-3 text-right font-semibold text-gray-600">Total Teorico</th>
-                    <th class="px-4 py-3 text-right font-semibold text-gray-600">Desvio</th>
+                    <th class="px-4 py-3 text-right font-semibold text-gray-600">Total teórico</th>
+                    <th class="px-4 py-3 text-right font-semibold text-gray-600">Desvío</th>
                     <th class="px-4 py-3 text-right font-semibold text-gray-600">% Cump.</th>
                 </tr>
             </thead>
@@ -289,8 +289,8 @@
                     <th class="px-4 py-3 text-right font-semibold text-gray-600">Var. Productivo</th>
                     <th class="px-4 py-3 text-right font-semibold text-gray-600">Penaliz.</th>
                     <th class="px-4 py-3 text-right font-semibold text-gray-600">Total Real</th>
-                    <th class="px-4 py-3 text-right font-semibold text-gray-600">Total Teorico</th>
-                    <th class="px-4 py-3 text-right font-semibold text-gray-600">Desvio</th>
+                    <th class="px-4 py-3 text-right font-semibold text-gray-600">Total teórico</th>
+                    <th class="px-4 py-3 text-right font-semibold text-gray-600">Desvío</th>
                     <th class="px-4 py-3 text-right font-semibold text-gray-600">% Cump.</th>
                 </tr>
             </thead>
@@ -662,7 +662,7 @@ function actualizarGrafico(datos) {
                     borderWidth: 1
                 },
                 {
-                    label: 'Total Teorico',
+                    label: 'Total teórico',
                     data: datos.map(d => d.total_teorico),
                     backgroundColor: 'rgba(107, 114, 128, 0.45)',
                     borderColor: 'rgb(107, 114, 128)',

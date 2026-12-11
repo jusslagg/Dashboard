@@ -25,21 +25,32 @@ from app.routes import (  # noqa: E402
     aplicar_calculo_proyeccion,
     buscar_proyeccion_plp,
     fechas_feriadas_activas,
-    normalizar_header,
+    filas_plp_desde_libro_operativo,
+    normalizar_nombre_variable,
     snapshot_proyeccion,
 )
+from scripts.sincronizar_proyectados_excel import datos_tabla_mensual
 
 
-FILAS = {
-    "Personal": (32, 51, "Personal", "Personal nocturnidad"),
-    "Personal CX": (33, 52, "Personal CX", "Personal CX nocturnidad"),
-    "Personal Soporte": (53, 54, "Personal Soporte", "Personal Soporte nocturnidad"),
-    "Personal SMB": (34, 73, "Personal SMB", "Personal SMB nocturnidad"),
-}
+SERVICIOS = ('Personal', 'Personal CX', 'Personal Soporte', 'Personal SMB')
 
 
 def numero(valor) -> float:
     return float(valor or 0)
+
+
+def valores_personal(sheet, year):
+    codigos = {normalizar_nombre_variable(f'{servicio}{turno}')
+               for servicio in SERVICIOS for turno in ('', ' nocturnidad')}
+    valores = {}
+    for _, _, campania, fila, columnas in datos_tabla_mensual(sheet):
+        codigo = normalizar_nombre_variable(campania)
+        if codigo not in codigos:
+            continue
+        for indice, mes in columnas:
+            if mes.startswith(f'{year}-'):
+                valores[codigo, mes] = numero(fila[indice])
+    return valores
 
 
 def sincronizar(archivo: Path, year: int) -> None:
@@ -50,44 +61,40 @@ def sincronizar(archivo: Path, year: int) -> None:
     if faltantes:
         raise ValueError(f"Faltan hojas requeridas: {', '.join(sorted(faltantes))}")
 
-    horas = libro["Horas"]
-    precios = libro["Precios"]
-    variables = libro["Variable"]
-    tarifaciones = libro["Tarifacion"]
+    horas, precios, variables, tarifaciones = (
+        valores_personal(libro[nombre], year)
+        for nombre in ('Horas', 'Precios', 'Variable', 'Tarifacion')
+    )
+    filas = filas_plp_desde_libro_operativo(archivo.read_bytes(), year)
+    if not filas or len(filas) < 2:
+        raise ValueError(f'El libro no trae filas de Personal para {year}')
     app = create_app()
     with app.app_context(), app.test_request_context("/"):
         antes = []
         despues = []
         feriados = fechas_feriadas_activas(year)
-        tipos = {normalizar_header(nombre): nombre for nombre in FILAS}
-        desglose = libro["Desglose HORAS PERSONAL"]
         horas_por_campania = defaultdict(float)
-        for tipo_origen, fecha, campania, valor in desglose.iter_rows(
-            min_row=2, min_col=1, max_col=4, values_only=True
-        ):
-            if not hasattr(fecha, "year") or fecha.year != year or not campania:
-                continue
-            tipo = tipos.get(normalizar_header(tipo_origen))
-            if not tipo or not isinstance(valor, (int, float)):
-                continue
-            mes = fecha.strftime("%Y-%m")
-            horas_por_campania[(tipo, str(campania).strip(), mes)] += numero(valor)
+        for tipo, mes, campania, valor, *_ in filas[1:]:
+            horas_por_campania[(tipo, campania, mes)] += valor
 
         horas_base_servicio = defaultdict(float)
         for (tipo, _campania, mes), valor in horas_por_campania.items():
             horas_base_servicio[(tipo, mes)] += valor
 
         cumplimiento_servicio = {}
-        for indice_mes, columna in enumerate(range(8, 20), start=1):
-            mes = f"{year}-{indice_mes:02d}"
-            for servicio, (fila_dia, fila_noche, _campania_dia, _campania_noche) in FILAS.items():
-                horas_base = horas_base_servicio.get((servicio, mes), 0)
-                horas_facturables = numero(horas.cell(fila_dia, columna).value) + numero(
-                    horas.cell(fila_noche, columna).value
-                )
-                cumplimiento_servicio[(servicio, mes)] = (
-                    horas_facturables / horas_base * 100 if horas_base else 0
-                )
+        for (servicio, mes), horas_base in horas_base_servicio.items():
+            diurno = normalizar_nombre_variable(servicio), mes
+            nocturno = normalizar_nombre_variable(f'{servicio} nocturnidad'), mes
+            horas_dia, horas_noche = horas[diurno], horas[nocturno]
+            horas_facturables = horas_dia + horas_noche
+            cumplimiento_servicio[servicio, mes] = horas_facturables / horas_base * 100
+            distribucion = PersonalDistribucionHoras.query.filter_by(servicio=servicio, mes=mes).first()
+            if not distribucion:
+                distribucion = PersonalDistribucionHoras(servicio=servicio, year=year, mes=mes)
+                db.session.add(distribucion)
+            antes.append(distribucion.to_dict())
+            distribucion.porcentaje_diurno = horas_dia / horas_facturables * 100 if horas_facturables else 100
+            despues.append(distribucion.to_dict())
 
         claves_excel = set()
         for (tipo, campania, mes), valor in horas_por_campania.items():
@@ -136,50 +143,22 @@ def sincronizar(archivo: Path, year: int) -> None:
             antes.append(snapshot_proyeccion(proyeccion))
             db.session.delete(proyeccion)
 
-        for indice_mes, columna in enumerate(range(8, 20), start=1):
-            mes = f"{year}-{indice_mes:02d}"
-            for servicio, (fila_dia, fila_noche, campania_dia, campania_noche) in FILAS.items():
-                horas_dia = numero(horas.cell(fila_dia, columna).value)
-                horas_noche = numero(horas.cell(fila_noche, columna).value)
-                total_horas = horas_dia + horas_noche
-                if total_horas <= 0:
-                    continue
+        for registro in VariableCampania.query.filter_by(year=year):
+            clave = normalizar_nombre_variable(registro.campania), registro.mes
+            if clave not in variables or clave not in horas or clave not in precios:
+                continue
+            importe_horas = horas[clave] * precios[clave]
+            antes.append(registro.to_dict())
+            registro.porcentaje = variables[clave] / importe_horas * 100 if importe_horas else 0
+            despues.append(registro.to_dict())
 
-                distribucion = PersonalDistribucionHoras.query.filter_by(
-                    servicio=servicio, mes=mes
-                ).first()
-                if not distribucion:
-                    distribucion = PersonalDistribucionHoras(
-                        servicio=servicio, year=year, mes=mes
-                    )
-                    db.session.add(distribucion)
-                antes.append(distribucion.to_dict())
-                distribucion.porcentaje_diurno = horas_dia / total_horas * 100
-                despues.append(distribucion.to_dict())
-
-                for fila, campania in ((fila_dia, campania_dia), (fila_noche, campania_noche)):
-                    importe_horas = numero(horas.cell(fila, columna).value) * numero(
-                        precios.cell(fila, columna).value
-                    )
-                    importe_variable = numero(variables.cell(fila, columna).value)
-                    porcentaje = importe_variable / importe_horas * 100 if importe_horas else 0
-                    registro_variable = VariableCampania.query.filter_by(
-                        campania=campania, mes=mes
-                    ).first()
-                    if registro_variable:
-                        antes.append(registro_variable.to_dict())
-                        registro_variable.porcentaje = porcentaje
-                        despues.append(registro_variable.to_dict())
-
-                    penalidad = TarifacionCampania.query.filter_by(
-                        campania=campania, concepto="Penalidad ADH", mes=mes
-                    ).first()
-                    if penalidad:
-                        antes.append(penalidad.to_dict())
-                        penalidad.site = "Personal"
-                        penalidad.cliente = "Personal"
-                        penalidad.monto = numero(tarifaciones.cell(fila, columna).value)
-                        despues.append(penalidad.to_dict())
+        for penalidad in TarifacionCampania.query.filter_by(year=year, concepto='Penalidad ADH'):
+            clave = normalizar_nombre_variable(penalidad.campania), penalidad.mes
+            if clave in tarifaciones:
+                antes.append(penalidad.to_dict())
+                penalidad.site = 'Personal'
+                penalidad.monto = tarifaciones[clave]
+                despues.append(penalidad.to_dict())
 
         registrar_historial(
             "edicion",

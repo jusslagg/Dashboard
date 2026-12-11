@@ -1,4 +1,5 @@
 """Build a Docker source handoff from an explicit allowlist, without local databases."""
+import argparse
 from hashlib import sha256
 from pathlib import Path
 import json
@@ -18,6 +19,18 @@ SCRIPTS = ('database_contract.py', 'migrar_base_datos.py', 'docker_healthcheck.p
            'verificar_dashboard_definitivas_personal.py', 'verificar_resumen_horas.py',
            'verificar_matriz_segmentos.py', 'actualizar_docker.py',
            'configurar_actualizacion_docker.ps1')
+EMPRESA_FILES = (
+    'Dockerfile', '.dockerignore', 'requirements.txt', 'run.py', 'README.md',
+    'compose.empresa.yaml', '.env.empresa.example', 'deploy/nginx-dashboard.conf',
+    'deploy/restaurar-base-dashboard.sh',
+    'scripts/database_contract.py', 'scripts/migrar_base_datos.py', 'scripts/docker_healthcheck.py',
+    'docs/DEPLOY_EMPRESA.md', 'docs/DOCKER.md', 'docs/ENTREGA_DESARROLLO.md',
+    'docs/guia_usuario.html', 'docs/guia_usuario.pdf',
+    'docs/documentacion_tecnica.html', 'docs/documentacion_tecnica.pdf',
+    'docs/entrega_desarrollo.html', 'docs/esquema_base_datos.pdf',
+    'docs/esquema_base_datos_postgresql.sql', 'docs/esquema_base_datos_sqlite.sql',
+    'docs/base_actual_manifest.json',
+)
 
 
 def allowed(path):
@@ -26,16 +39,26 @@ def allowed(path):
         return False
     name = path.name.lower()
     if name.startswith('.env'):
-        return relative.as_posix() in ('.env.docker.example', '.env.example')
-    return not (name.endswith(('.pyc', '.pyo', '.db', '.sqlite', '.sqlite3', '.log', '.pem', '.key', '.pfx'))
+        return relative.as_posix() in ('.env.docker.example', '.env.example', '.env.empresa.example')
+    return not (name.endswith(('.pyc', '.pyo', '.db', '.sqlite', '.sqlite3', '.log', '.pem', '.key', '.pfx', '.cer', '.crt', '.csr', '.p12'))
                 or '.db-' in name)
 
 
 def main():
-    paths = [ROOT / name for name in ROOT_FILES]
-    paths += [ROOT / 'scripts' / name for name in SCRIPTS]
-    paths += [path for directory in ('app', 'config', 'docs')
-              for path in (ROOT / directory).rglob('*') if path.is_file()]
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--empresa', action='store_true', help='Empaqueta el despliegue HTTPS para Tecnología.')
+    parser.add_argument('--output-dir', type=Path, default=ROOT / 'entregas', help='Directorio donde guardar el ZIP y su huella.')
+    args = parser.parse_args()
+    empresa = args.empresa
+    if empresa:
+        paths = [ROOT / name for name in EMPRESA_FILES]
+        paths += [path for path in (ROOT / 'app').rglob('*') if path.is_file()]
+        paths.append(ROOT / 'config' / 'name_aliases.json')
+    else:
+        paths = [ROOT / name for name in ROOT_FILES]
+        paths += [ROOT / 'scripts' / name for name in SCRIPTS]
+        paths += [path for directory in ('app', 'config', 'docs')
+                  for path in (ROOT / directory).rglob('*') if path.is_file()]
     payload = {}
     for path in sorted(set(paths)):
         if allowed(path):
@@ -63,12 +86,21 @@ def main():
         'Docker Engine: build Linux/amd64, arranque, healthcheck y persistencia verificados el 26/11/2026.\n'
         'MANIFIESTO_ARCHIVOS.json permite comprobar el contenido de cada archivo recibido.\n'
     ).encode('utf-8')
+    if empresa:
+        payload['LEER_PRIMERO.txt'] = (
+            'DASHBOARD DE FACTURACIÓN | DESPLIEGUE EN PRODUCCIÓN\n\n'
+            'Abrir docs/DEPLOY_EMPRESA.md. El paquete contiene la aplicación Flask y su configuración HTTPS.\n'
+            'Nginx publica HTTPS en el primer arranque. Configurar primero los accesos de red y la base.\n'
+            'La base operativa, los secretos y el certificado se gestionan por el canal interno.\n'
+            'Se incluyen recursos históricos versionados que utiliza la aplicación.\n'
+            'MANIFIESTO_ARCHIVOS.json identifica el contenido de cada archivo.\n'
+        ).encode('utf-8')
     manifest = {name: {'bytes':len(content), 'sha256':sha256(content).hexdigest()}
                 for name, content in sorted(payload.items())}
     payload['MANIFIESTO_ARCHIVOS.json'] = json.dumps(manifest, indent=2, ensure_ascii=False).encode('utf-8')
-    output = ROOT / 'entregas'
-    output.mkdir(exist_ok=True)
-    archive = output / 'Dashboard-Docker-Desarrollo.zip'
+    output = args.output_dir
+    output.mkdir(parents=True, exist_ok=True)
+    archive = output / ('Dashboard-Presidencia-Produccion.zip' if empresa else 'Dashboard-Docker-Desarrollo.zip')
     with zipfile.ZipFile(archive,'w',compression=zipfile.ZIP_DEFLATED) as zipped:
         for name, content in sorted(payload.items()):
             zipped.writestr(name,content)
@@ -78,6 +110,9 @@ def main():
             assert sha256(zipped.read(name)).hexdigest() == expected['sha256'], name
         assert '.env' not in zipped.namelist()
         assert not any(name.startswith(('instance/','.git/','node_modules/','.venv/')) for name in zipped.namelist())
+        if empresa:
+            assert all(name in EMPRESA_FILES or name.startswith(('app/', 'config/')) or name in
+                       ('LEER_PRIMERO.txt', 'MANIFIESTO_ARCHIVOS.json') for name in zipped.namelist())
     digest = sha256(archive.read_bytes()).hexdigest()
     archive.with_suffix('.zip.sha256').write_text(f'{digest}  {archive.name}\n',encoding='ascii')
     print(f'ZIP verificado: {archive}')

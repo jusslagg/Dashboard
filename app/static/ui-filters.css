@@ -111,6 +111,17 @@ select.app-filter-control { min-width: 90px !important; padding-right: 27px !imp
 }
 .app-filter-panel .app-filter-popover { min-width: 220px; }
 
+.dashboard-filtros > .app-filter-row.grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 176px), 1fr)) !important;
+}
+.dashboard-filtros .app-filter-trigger > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.dashboard-filtros .app-filter-trigger > i { flex-shrink: 0; }
+
 @media (max-width: 639px) {
     .app-filter-panel .app-filter-actions { grid-column: 1 / -1; }
 }

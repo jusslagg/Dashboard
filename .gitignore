@@ -10,6 +10,10 @@ instance/*.db
 .env.docker
 .env.docker.*
 !.env.docker.example
+.env.empresa
+*.key
+*.pem
+*.pfx
 *.image.tar
 entregas/
 .vercel/

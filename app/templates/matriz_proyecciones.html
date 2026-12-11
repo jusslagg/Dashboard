@@ -14,8 +14,6 @@
     <div class="px-main-actions flex flex-col gap-2 sm:flex-row">
         <select id="yearFiltro" aria-label="Año de proyecciones" onchange="ProyeccionesUX.cambiarAnio()" class="h-10 rounded border border-gray-300 bg-white px-3 text-sm">
             {% for year in anios_disponibles %}<option value="{{ year }}"{% if year == anio_actual %} selected{% endif %}>{{ year }}</option>{% endfor %}
-            <option value="2027">2027</option>
-            <option value="2028">2028</option>
         </select>
         <a href="/proyectados/exportar.xlsx?year={{ anio_actual }}" data-exportar-proyectados title="Todas las secciones de Proyectados del año seleccionado, sin filtros" class="inline-flex h-10 items-center justify-center gap-2 rounded bg-emerald-700 px-4 text-sm font-medium text-white hover:bg-emerald-800">
             <i class="fas fa-file-excel"></i><span class="export-label">Descargar todo Proyectados</span>
